@@ -75,7 +75,10 @@ printf '%s' "$input" | your-existing-statusline
 ```
 
 Override the output path or heartbeat with the `CLAUDE_USAGE_HISTORY` and
-`CLAUDE_USAGE_HEARTBEAT` environment variables. The writer and installer are
+`CLAUDE_USAGE_HEARTBEAT` environment variables. The history file is trimmed to
+its newest `CLAUDE_USAGE_MAX_LINES` lines (default 5000, about a week of
+continuous use and ~500 KB; `0` disables trimming), since the applet only reads
+the last one. The writer and installer are
 covered by `contrib/test-usage-writer.sh` and `contrib/test-install-statusline.sh`
 (both run under `just test`).
 

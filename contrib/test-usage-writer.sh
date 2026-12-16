@@ -59,6 +59,42 @@ open(p, "w").write("\n".join(ls) + "\n")
 PY
 run "$s_iso"; [ "$(lines)" -eq $((before + 1)) ] && ok "heartbeat re-writes stale-but-unchanged sample" || bad "heartbeat: $(lines) lines, want $((before + 1))"
 
+# 8. injection: a non-numeric used_percentage is never run as awk code, and
+#    nothing is written
+marker="$tmp/pwned"
+s_evil="{\"rate_limits\":{\"five_hour\":{\"used_percentage\":\"1, system(\\\"touch $marker\\\")\"},\"seven_day\":{\"used_percentage\":80}}}"
+before=$(lines)
+run "$s_evil"
+[ ! -e "$marker" ] && ok "string used_percentage does not execute code" || bad "awk injection ran: $marker exists"
+[ "$(lines)" -eq "$before" ] && ok "non-numeric used_percentage writes nothing" || bad "non-numeric wrote: $(lines) lines, want $before"
+run '{"rate_limits":{"five_hour":{"used_percentage":"45"},"seven_day":{"used_percentage":80}}}'
+[ "$(lines)" -eq "$before" ] && ok "numeric string is rejected too" || bad "numeric string wrote a line"
+
+# 9. trim: past MAX_LINES + 10% the file is cut back to the newest MAX_LINES,
+#    keeping the latest sample last; a symlinked history stays a symlink
+export CLAUDE_USAGE_MAX_LINES=10
+real="$tmp/real-history.jsonl"
+for i in $(seq 1 11); do
+  printf '{"ts": %s, "session": 0.%02d, "weekly": 0.5, "session_reset": 0, "weekly_reset": 0}\n' "$i" "$i"
+done > "$real"
+rm -f "$CLAUDE_USAGE_HISTORY"; ln -s "$real" "$CLAUDE_USAGE_HISTORY"
+run "$s_unix"   # 12th line > 10 + 1 -> trim to 10
+[ "$(wc -l < "$real")" -eq 10 ] && ok "trims to MAX_LINES once past the slack" || bad "trim: $(wc -l < "$real") lines, want 10"
+[ "$(tail -1 "$real" | jq -r .session)" = "0.45" ] && ok "trim keeps the newest sample last" || bad "trim lost newest sample"
+[ "$(head -1 "$real" | jq -r .ts)" = "3" ] && ok "trim drops the oldest lines" || bad "trim kept wrong lines: first ts $(head -1 "$real" | jq -r .ts)"
+[ -L "$CLAUDE_USAGE_HISTORY" ] && ok "symlinked history stays a symlink" || bad "trim replaced the symlink"
+[ -z "$(find "$tmp" -name 'real-history.jsonl.*')" ] && ok "trim leaves no temp files" || bad "temp file left behind"
+
+# 10. within the slack: no rewrite
+run "$s_chg"   # 11 lines, not > 11
+[ "$(wc -l < "$real")" -eq 11 ] && ok "no trim within the 10% slack" || bad "slack: $(wc -l < "$real") lines, want 11"
+
+# 11. MAX_LINES=0 disables trimming
+export CLAUDE_USAGE_MAX_LINES=0
+for i in $(seq 1 20); do echo '{"ts": 1, "session": 0.1, "weekly": 0.1, "session_reset": 0, "weekly_reset": 0}'; done >> "$real"
+run "$s_unix"
+[ "$(wc -l < "$real")" -eq 32 ] && ok "CLAUDE_USAGE_MAX_LINES=0 never trims" || bad "max=0: $(wc -l < "$real") lines, want 32"
+
 echo
 [ "$fail" -eq 0 ] && echo "PASS" || echo "FAIL"
 exit "$fail"
