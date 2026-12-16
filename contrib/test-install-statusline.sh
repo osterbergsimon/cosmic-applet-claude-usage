@@ -89,6 +89,23 @@ out=$(CLAUDE_CONFIG_DIR="$d" bash "$installer" --check 2>&1); rc=$?
   && ok "--check exits 0 and reports wired with fresh history" || bad "fresh-history regression (exit $rc): $out"
 rm -rf "$d"
 
+# 10. symlinked settings.json (dotfiles repo): the symlink survives, the change
+#     lands in the target, other keys and permissions are kept, no temp left
+d=$(fresh_dir)
+mkdir "$d/dotfiles"
+echo '{"tui":"fullscreen"}' > "$d/dotfiles/settings.json"
+chmod 0640 "$d/dotfiles/settings.json"
+ln -s "$d/dotfiles/settings.json" "$d/settings.json"
+CLAUDE_CONFIG_DIR="$d" bash "$installer" >/dev/null 2>&1
+[ -L "$d/settings.json" ] && ok "symlinked settings.json stays a symlink" || bad "installer replaced the settings.json symlink"
+[ "$(jq -r '.statusLine.command // empty' "$d/dotfiles/settings.json")" = "bash $d/usage-writer.sh" ] \
+  && ok "statusLine written through to the symlink target" || bad "target not updated"
+[ "$(jq -r '.tui' "$d/dotfiles/settings.json")" = "fullscreen" ] && ok "target keeps its other keys" || bad "target lost keys"
+[ "$(stat -c %a "$d/dotfiles/settings.json")" = 640 ] && ok "target keeps its permissions" || bad "perms now $(stat -c %a "$d/dotfiles/settings.json")"
+[ -z "$(find "$d/dotfiles" -name 'settings.json.*')" ] && ok "no temp files left beside the target" || bad "temp file left in dotfiles dir"
+[ "$(find "$d" -maxdepth 1 -name 'settings.json.bak.*' | wc -l)" -eq 1 ] && ok "backup made beside the symlink" || bad "backup missing"
+rm -rf "$d"
+
 echo
 [ "$fail" -eq 0 ] && echo "PASS" || echo "FAIL"
 exit "$fail"

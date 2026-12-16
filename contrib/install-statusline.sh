@@ -95,9 +95,17 @@ current=$(jq -r '.statusLine.command // empty' "$settings")
 
 if [ -z "$current" ]; then
   cp "$settings" "$settings.bak.$(date +%s)"
-  tmp=$(mktemp)
+  # settings.json is often a symlink into a dotfiles repo. Write through to the
+  # real file: build the new version in a temp file beside the *target* (same
+  # filesystem, so the mv is an atomic rename) and rename it over the target,
+  # leaving the symlink itself in place. Keep the target's permissions.
+  target=$(readlink -f "$settings")
+  tmp=$(mktemp "$target.XXXXXX")
+  trap 'rm -f "$tmp"' EXIT
+  chmod --reference="$target" "$tmp" 2>/dev/null || true
   jq --arg cmd "$cmd" '.statusLine = {type: "command", command: $cmd}' "$settings" > "$tmp"
-  mv "$tmp" "$settings"
+  mv -f "$tmp" "$target"
+  trap - EXIT
   echo "set statusLine → $cmd"
   echo "(backup saved next to settings.json)"
 elif is_wired "$current"; then
